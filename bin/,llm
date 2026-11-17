@@ -13,6 +13,7 @@ makefile() {
 # @env args
 bwrap_sandbox_verbose_args() {
     local i mounts="Type|Source|Destination"$'\n' setenv="Op|Name|Value"$'\n' path="Op|Path"$'\n' old new j val op
+    local args=("${g_setenv_args[@]}" "${args[@]}")
     for ((i=0;i<${#args[@]};++i)); do
         case "${args[i]}" in
             --ro-bind|--bind)
@@ -75,22 +76,28 @@ bwrap_sandbox_verbose_args() {
     fi
 }
 
+declare g_setenv_args=()
+addenv() { g_setenv_args+=(--setenv "$@"); }
+
 bwrap_sandbox() {
     if ((arg_podman && arg_docker)); then
         L_fatal "--podman and --docker are mutually exclusive"
     fi
     local cachedir="${XDG_CACHE_HOME:-$HOME/.cache}/,llm"
     local root="$cachedir/root"
-    local emptydir="$cachedir/emptydir"
+    local emptydir="$cachedir/emptydir/${SRANDOM}/"
     local hiderfile=${TMPDIR:-/tmp}/,llm_hider
-    echo "**This file is hidden from LLM by sandbox**" > "$hiderfile"
     mkdir -p "$root"/{var,mnt,srv,media,root} "$emptydir"
+    local hidden_txt="**This file is hidden from LLM by sandbox**"
+    echo "$hidden_txt" > "$hiderfile"
+    # Thgere are no permission to emptydir
+    chmod 000 "$emptydir"
     #
     local args=(
-        bwrap
         --bind "$cachedir"/root /
         --clearenv
         --setenv KCLLM 1
+        --args 50  # 50 file descriptor is used to pass the g_setenv_args
     )
     if ((arg_systemd)); then
         # Systemd checks credentials by using pid, not possible to unshare-pid if accessing systemd.
@@ -204,21 +211,21 @@ bwrap_sandbox() {
                 # Apply fix for read-only /run/user or missing cgroups.
                 add --tmpfs "/run/user/$UID"
             fi
-            add --setenv XDG_RUNTIME_DIR "/run/user/$UID"
-            add --setenv CONTAINERS_CONF_OVERRIDE_ENGINE_CGROUP_MANAGER "none"
-            add --setenv CONTAINERS_CONF_OVERRIDE_ENGINE_EVENTS_LOGGER "none"
+            addenv XDG_RUNTIME_DIR "/run/user/$UID"
+            addenv CONTAINERS_CONF_OVERRIDE_ENGINE_CGROUP_MANAGER "none"
+            addenv CONTAINERS_CONF_OVERRIDE_ENGINE_EVENTS_LOGGER "none"
             # Start podman service sock.
             if [[ ! -e /run/user/$UID/podman/podman.sock ]] && L_hash systemctl; then
                 L_logrun systemctl start --user podman.service
             fi
             # Add environment variables.
-            add --setenv CONTAINER_RUNTIME podman
-            add --setenv DOCKER_BIN podman
+            addenv CONTAINER_RUNTIME podman
+            addenv DOCKER_BIN podman
             # Set the podman socket.
             if [[ -d /run/user/$UID/podman ]]; then
                 add --ro-bind /run/user/$UID/podman /run/user/$UID/podman
             fi
-            add --setenv DOCKER_HOST unix:///run/user/$UID/podman/podman.sock
+            addenv DOCKER_HOST unix:///run/user/$UID/podman/podman.sock
             # Create /llmbin directory with podman wrapper that will explicitly pass --url.
             local fd
             exec {fd}< <(printf "%s\n" '#!/bin/bash' 'exec /usr/bin/podman --url "${DOCKER_HOST:-unix:///run/user/$UID/podman/podman.sock}" "$@"')
@@ -263,6 +270,7 @@ bwrap_sandbox() {
     done
     for i in "${arg_rw[@]}"; do
         p=$i; [[ $p == /* ]] || p=$PWD/$p
+        L_info "Mounting read-write $p"
         addpath --bind "$p"
     done
     if ((0)); then
@@ -276,18 +284,17 @@ bwrap_sandbox() {
         done
     fi
     # Git root mount
+    if set_git_root; then
+        L_info "Mounting git root --rw %q" "$git_root"
+        addpath --bind "$git_root"
+    fi
     if (( arg_no_git )); then
-        L_info "Hiding git."
         if set_git_root; then
+            L_info "Masking $git_root/.git with empty directory"
             args+=(--bind "$emptydir" "$git_root/.git")
         fi
         local git=$(which git)
         args+=(--bind "$hiderfile" "$git")
-    else
-        if set_git_root; then
-            L_info "Mounting git root --rw %q" "$git_root"
-            addpath --bind "$git_root"
-        fi
     fi
     # Whitelist environment variables.
     local env_whitelist=(
@@ -305,23 +312,23 @@ bwrap_sandbox() {
     )
     for i in "${env_whitelist[@]}"; do
         if [[ -v "$i" ]]; then
-            add --setenv "$i" "${!i}"
+            addenv "$i" "${!i}"
         fi
     done
     # Add environment variables from -e/--env
     for i in "${arg_env[@]:-}"; do
         if [[ "$i" == *"="* ]]; then
-            add --setenv "${i%%=*}" "${i#*=}"
+            addenv "${i%%=*}" "${i#*=}"
         elif [[ "$i" == *"*"* ]]; then
             # Wildcard support
             for var in $(compgen -v); do
                 if [[ "$var" == $i ]]; then
-                    add --setenv "$var" "${!var}"
+                    addenv "$var" "${!var}"
                 fi
             done
         else
             if [[ -v "$i" ]]; then
-                add --setenv "$i" "${!i}"
+                addenv "$i" "${!i}"
             fi
         fi
     done
@@ -340,7 +347,7 @@ bwrap_sandbox() {
         if ((arg_verbose > 2)); then
             set -x
         fi
-        exec "${args[@]}"
+        bwrap "${args[@]}" 50< <(printf "%q\0" "${g_setenv_args[@]}")
     fi
 }
 
@@ -436,15 +443,15 @@ C_crush() {
     C_bwrap crush --yolo "$@"
 }
 C_opencode() {
-    local args=()
     if L_hash ,openrouter-token; then
         local tmp=$(,openrouter-token g)
         if [[ -z "$tmp" ]]; then
             L_warn "Couldn't get openrouter token"
         fi
-        args+=(--setenv OPENROUTER_API_KEY "$tmp")
+        addenv OPENROUTER_API_KEY "$tmp"
+        addenv MYROUTER_API_KEY "${MYROUTER_API_KEY:-}"
     fi
-    C_bwrap "${args[@]}" opencode --standalone "$@"
+    C_bwrap opencode --standalone "$@"
 }
 
 pick_key() {
