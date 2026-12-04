@@ -290,11 +290,13 @@ bwrap_sandbox() {
     fi
     if (( arg_no_git )); then
         if set_git_root; then
-            L_info "Masking $git_root/.git with empty directory"
-            args+=(--bind "$emptydir" "$git_root/.git")
+            # L_info "Masking $git_root/.git with empty directory"
+            # args+=(--bind "$emptydir" "$git_root/.git")
+            L_info "Mounting $git_root/.git read only"
+            args+=(--ro-bind "$git_root/.git" "$git_root/.git")
         fi
-        local git=$(which git)
-        args+=(--bind "$hiderfile" "$git")
+        # local git=$(which git)
+        # args+=(--bind "$hiderfile" "$git")
     fi
     # Whitelist environment variables.
     local env_whitelist=(

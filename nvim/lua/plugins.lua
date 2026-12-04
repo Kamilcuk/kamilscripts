@@ -156,6 +156,7 @@ return {
     "AstroNvim/astrocore",
     ---@type AstroCoreOpts
     opts = {
+      autocmds = { alpha_autostart = false },
       treesitter = {
         highlight = {
           disable = function(lang, buf)
@@ -182,6 +183,7 @@ return {
   {
     "folke/snacks.nvim",
     opts = {
+      dashboard = { enabled = false },
       notifier = {
         --- @type fun(notif: snacks.notifier.Notif): boolean
         filter = function(notif) return not notif.msg:find "vim.tbl_islist is deprecated" end,

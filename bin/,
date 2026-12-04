@@ -1,4 +1,10 @@
 #!/bin/sh
+# , — Smart tmux session manager
+# Purpose: Attach to the most recently used tmux session, detaching other clients.
+#          Attaches to the window that was active when you last detached.
+# Usage: ,                    # run from shell (not inside tmux)
+# Notes: - Prevents nesting (exits 0 if TMUX is set)
+#        - For cross-machine "state move", SSH to the other host instead.
 
 if [ -n "${TMUX:-}" ]; then
     echo "Already inside tmux (nesting prevented). Current session: $TMUX" >&2
@@ -8,8 +14,8 @@ fi
 case $(command -v tmux 2>/dev/null) in
   *nix*)
     export TMUX_TMPDIR="${TMPDIR:-/tmp}/tmux-${UID:-$(id -u)}-nix"
-	  mkdir -p -m 700 "$TMUX_TMPDIR"
-	  ;;
+    mkdir -p -m 700 "$TMUX_TMPDIR"
+    ;;
 esac
 
 into() {
@@ -17,8 +23,18 @@ into() {
   exec "$@"
 }
 
-if tmux has-session 2>/dev/null; then
-    into tmux attach-session -d
+# Find the most recently attached session
+get_last_session() {
+    tmux list-sessions -F '#{session_name} #{session_last_attached}' 2>/dev/null |
+    awk '$2 > max {max=$2; name=$1} END {if (max>0) print name}'
+}
+
+SESSION=$(get_last_session)
+
+if [ -n "$SESSION" ] && tmux has-session -t "$SESSION" 2>/dev/null; then
+    # Attach detaching others (-d). This attaches to the session's current window
+    # (the one active when you last detached), not the "last" window.
+    into tmux attach-session -d -t "$SESSION"
 else
     into tmux new-session -s tmux -c "$HOME"
 fi

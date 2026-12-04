@@ -256,6 +256,8 @@ set showbreak=↳
 
 autocmd FileType bash,sh setlocal indentexpr=
 
+let g:alloy_fmt_on_save=0
+
 ]]
 
 vim.api.nvim_set_hl(0, "TreesitterContext", { bg = "#2c2c2c" })
